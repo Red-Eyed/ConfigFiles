@@ -25,7 +25,10 @@ The Python launcher lives in `installer/`: `cli.py` parses arguments,
 `scripts.py` discovers shell installers, and `runner.py` manages execution.
 Run its isolated tests with `uv run --with pytest pytest installer/tests`.
 
-Configure earlyoom for Python multiprocessing workloads:
+## Memory-pressure protection with earlyoom
+
+Configure earlyoom to terminate memory-heavy process groups before the host
+runs out of available memory:
 
 ```bash
 ./install -s install_earlyoom
@@ -47,7 +50,5 @@ EARLYOOM_TERM=20 EARLYOOM_KILL=15 ./install -s install_earlyoom
 ```
 
 This starts earlyoom with process-group killing and RAM-based thresholds.
-No custom slice limits or SSH restart.
-`install_ssh_resilience` remains an alias and removes its old owned drop-ins.
-See [earlyoom setup and migration](docs/earlyoom.md).
+See [earlyoom setup and options](docs/earlyoom.md).
 

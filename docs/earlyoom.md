@@ -1,4 +1,7 @@
-# Earlyoom for multiprocessing workloads
+# Memory-pressure protection with earlyoom
+
+Earlyoom monitors available memory and terminates memory-heavy process groups
+to help keep the host responsive under memory pressure.
 
 ```bash
 ./install -s install_earlyoom
@@ -6,8 +9,7 @@
 
 This configures and starts the distribution's earlyoom service immediately.
 It creates one service drop-in and masks
-systemd-oomd's service/socket so there is one userspace OOM killer. No custom
-slice policy, SSH restart, or reboot is needed for earlyoom.
+systemd-oomd's service/socket so there is one userspace OOM killer.
 
 Earlyoom sends SIGTERM to the selected **process group** at 20% available
 userspace memory and SIGKILL at 15%. Free swap does not delay either action:
@@ -16,11 +18,12 @@ userspace memory and SIGKILL at 15%. Free swap does not delay either action:
 earlyoom -m 20,15 -s 100,100 -g -r 3600
 ```
 
-Python workers normally inherit their job's PGID. Workers using a different
-PGID may survive, and other processes sharing the selected group may be killed.
+Child processes normally inherit their parent's process group ID (PGID).
+Processes using a different PGID may survive, and other processes sharing the
+selected group may be killed.
 Inspect groups with `ps -eo pid,ppid,pgid,rss,args --sort=-rss`. This protects the
-host by terminating workloads; it does not fix memory duplication or guarantee
-SSH availability during every failure.
+host by terminating workloads; it does not fix memory leaks or guarantee
+responsiveness during every failure.
 
 ## Options and commands
 
@@ -46,19 +49,6 @@ Uninstall removes our drop-in and restarts an active earlyoom with package
 defaults. The package stays installed/enabled. It unmasks systemd-oomd without
 starting/enabling it.
 
-## Migration from SSH resilience
-
-`install_ssh_resilience` remains an alias for this command. Applying or
-uninstalling removes the old ConfigFiles slice drop-ins. Systemd reloads the
-remaining native configuration. Unrelated or modified legacy files are refused.
-
-The original SSH/oomd/watchdog overrides are recognized by their saved copies
-under `/var/lib/ssh-availability/installed/`. Their state is left for reference.
-If the original SSH process limits/OOM scores or watchdog were already active,
-removing files cannot undo settings inherited by existing processes or the
-running watchdog. Those may need a one-time process restart or reboot; the
-installer reports their removal and does not restart SSH automatically.
-
 ## Verify
 
 ```bash
@@ -75,7 +65,7 @@ Development checks:
 
 ```bash
 bash tests/earlyoom/check.sh
-shellcheck -x -P lib -P . lib/install_earlyoom.sh lib/install_ssh_resilience.sh
+shellcheck -x -P lib -P . lib/install_earlyoom.sh
 ```
 
 Reference: [earlyoom options](https://github.com/rfjakob/earlyoom/blob/master/MANPAGE.md).
