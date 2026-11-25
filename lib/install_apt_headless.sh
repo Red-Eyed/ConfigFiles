@@ -21,6 +21,7 @@ packages=(
     ncdu
     ccache
     zstd
+    libarchive-tools
     build-essential
     cmake
     ninja-build

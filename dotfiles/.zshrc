@@ -69,7 +69,6 @@ plugins=(
     colorize
     colored-man-pages
     rsync
-    extract
     copypath
     copyfile
 )

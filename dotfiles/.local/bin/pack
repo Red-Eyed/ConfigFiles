@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Report an error on stderr and terminate with status 1.
+die() {
+    printf 'pack: %s\n' "$*" >&2
+    exit 1
+}
+
+# Print the CLI contract, compression scale, and dependency requirements.
+usage() {
+    printf '%s\n' \
+        'Usage: pack [-l LEVEL | --level LEVEL] [--] SOURCE OUTPUT' \
+        'A trailing slash on SOURCE packs directory contents only.' \
+        'Levels: 1 (fastest) to 9 (strongest); omitted uses the tool default.' \
+        'ZIP Zstandard uses the bsdtar 1-9 scale, not native Zstandard levels.' \
+        'Prefers libarchive; falls back to 7-Zip or tar and standalone compressors.' \
+        'Zstandard ZIP needs recent libarchive or a 7-Zip build that can write Zstandard ZIP.' \
+        'Formats: .zip .zstd.zip .7z .tar .tar.gz .tgz .tar.bz2 .tbz2 .tar.xz .txz .tar.zst'
+}
+
+# Print the Homebrew bsdtar path, falling back to PATH; return 1 if absent.
+archive_tool() {
+    local candidate prefix
+    local candidates=()
+    if command -v brew >/dev/null 2>&1; then
+        prefix=$(brew --prefix libarchive 2>/dev/null) || prefix=
+        [[ -z "$prefix" ]] || candidates+=("$prefix/bin/bsdtar")
+    fi
+    candidate=$(command -v bsdtar) || candidate=
+    candidates+=("$candidate")
+    for candidate in "${candidates[@]}"; do
+        [[ -x "$candidate" ]] || continue
+        printf '%s\n' "$candidate"
+        return
+    done
+    return 1
+}
+
+# Print the first available command from the supplied alternatives, or fail.
+require_tool() {
+    local candidate
+    for candidate in "$@"; do
+        command -v "$candidate" && return
+    done
+    die "required tool is missing: $*"
+}
+
+# Reject an existing OUTPUT, a directory SOURCE containing OUTPUT, or root.
+# OUTPUT must be absolute with its parent directory resolved physically.
+validate_destination() {
+    local source=$1 output=$2 source_dir
+    [[ ! -e "$output" && ! -L "$output" ]] || die "output already exists: $output"
+    [[ -d "$source" ]] || return 0
+    source_dir=$(CDPATH='' cd -P -- "$source" && pwd)
+    [[ "$source_dir" != / ]] || die 'cannot pack the root directory'
+    case "$output" in
+        "$source_dir"/*) die 'output must be outside the source directory' ;;
+    esac
+}
+
+# Write MEMBER to OUTPUT using TOOL; an empty LEVEL keeps the tool default.
+# Combine codec and level settings because bsdtar replaces repeated --options.
+write_libarchive() {
+    local tool=$1 output=$2 member=$3 level=$4 settings=''
+    local options=(--format=pax)
+    case "$output" in
+        *.zstd.zip) options=(--format=zip); settings=zip:compression=zstd ;;
+        *.zip) options=(--format=zip); settings=zip:compression=deflate ;;
+        *.7z) options=(--format=7zip) ;;
+        *.tar.gz|*.tgz) options=(-z) ;;
+        *.tar.bz2|*.tbz2) options=(-j) ;;
+        *.tar.xz|*.txz) options=(-J) ;;
+        *.tar.zst) options=(--zstd) ;;
+        *.tar)
+            [[ -z "$level" ]] || die 'plain .tar does not support compression levels'
+            ;;
+        *) die 'unsupported output extension; run pack --help' ;;
+    esac
+    [[ -z "$level" ]] || settings="${settings:+$settings,}compression-level=$level"
+    [[ -z "$settings" ]] || options+=(--options="$settings")
+    "$tool" "${options[@]}" -cf "$output" -- "$member"
+}
+
+# Write MEMBER to a tar OUTPUT using system tools when libarchive is absent.
+# An empty LEVEL keeps the compressor default; pipefail propagates tar errors.
+write_tar() {
+    local output=$1 member=$2 level=$3 tool
+    local compressor=()
+    tool=$(require_tool tar)
+    case "$output" in
+        *.tar)
+            [[ -z "$level" ]] || die 'plain .tar does not support compression levels'
+            "$tool" -cf "$output" -- "$member"
+            return
+            ;;
+        *.tar.gz|*.tgz) compressor=("$(require_tool gzip)" -c) ;;
+        *.tar.bz2|*.tbz2) compressor=("$(require_tool bzip2)" -c) ;;
+        *.tar.xz|*.txz) compressor=("$(require_tool xz)" -c) ;;
+        *.tar.zst) compressor=("$(require_tool zstd)" -c) ;;
+    esac
+    [[ -z "$level" ]] || compressor+=("-$level")
+    "$tool" -cf - -- "$member" | "${compressor[@]}" > "$output"
+}
+
+# Choose a writer from OUTPUT's suffix, preferring libarchive over fallbacks.
+# MEMBER is relative to the working directory; LEVEL may be empty.
+write_archive() {
+    local output=$1 member=$2 level=$3 tool format
+    local options=(-snl)
+    if tool=$(archive_tool); then
+        write_libarchive "$tool" "$output" "$member" "$level"
+        return
+    fi
+    case "$output" in
+        *.zstd.zip) format=zip; options+=(-mm=ZSTD) ;;
+        *.zip) format=zip ;;
+        *.7z) format=7z ;;
+        *.tar|*.tar.gz|*.tgz|*.tar.bz2|*.tbz2|*.tar.xz|*.txz|*.tar.zst)
+            write_tar "$output" "$member" "$level"
+            return
+            ;;
+        *) die 'unsupported output extension; run pack --help' ;;
+    esac
+    tool=$(require_tool 7zz 7z)
+    [[ -z "$level" ]] || options+=("-mx=$level")
+    "$tool" a "-t$format" "${options[@]}" "$output" "$member"
+}
+
+# Stage OUTPUT beside its destination and publish only after successful writing.
+# SOURCE's trailing slash selects contents only; the subshell isolates cd/traps.
+create_archive() (
+    local source=$1 output=$2 level=$3
+    local directory member temporary
+    if [[ "$source" == */ ]]; then
+        directory=$source
+        member=.
+    else
+        directory=$(dirname -- "$source")
+        member=./$(basename -- "$source")
+    fi
+    temporary=$(mktemp -d "$(dirname -- "$output")/.pack.XXXXXXXX")
+    trap 'rm -rf -- "$temporary"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    cd -- "$directory"
+    write_archive "$temporary/$(basename -- "$output")" "$member" "$level"
+    # Publish only a complete archive; hard linking also refuses an existing file.
+    [[ ! -e "$output" && ! -L "$output" ]] || die "output already exists: $output"
+    ln -- "$temporary/$(basename -- "$output")" "$output"
+)
+
+# Validate CLI arguments and resolve the destination before creating the archive.
+main() {
+    local level='' source output directory
+    while [[ "$#" -gt 0 ]]; do
+        case "$1" in
+            -h|--help) usage; return ;;
+            -l|--level)
+                [[ "$#" -ge 2 ]] || die "$1 requires a level from 1 to 9"
+                [[ "$2" == [1-9] ]] || die 'level must be an integer from 1 to 9'
+                level=$2
+                shift 2
+                ;;
+            --) shift; break ;;
+            -*) die "unknown option: $1 (use -- before a source starting with -)" ;;
+            *) break ;;
+        esac
+    done
+    [[ "$#" -eq 2 ]] || { usage >&2; exit 1; }
+    source=$1
+    [[ "$source" == /* ]] || source=./$source
+    [[ -e "$source" || -L "$source" ]] || die "source does not exist: $1"
+    directory=$(CDPATH='' cd -P -- "$(dirname -- "$2")" && pwd)
+    output=$directory/$(basename -- "$2")
+    validate_destination "$source" "$output"
+    create_archive "$source" "$output" "$level"
+}
+
+main "$@"

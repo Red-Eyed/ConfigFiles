@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Report an error on stderr and terminate with status 1.
+die() {
+    printf 'unpack: %s\n' "$*" >&2
+    exit 1
+}
+
+# Print the CLI contract, supported suffixes, and dependency requirements.
+usage() {
+    printf '%s\n' \
+        'Usage: unpack [--] ARCHIVE' \
+        'Extract into the current directory; keep the original archive.' \
+        'Prefers libarchive; falls back to 7-Zip, unzip, unrar, or tar and decompressors.' \
+        'Formats: .zip .zstd.zip .7z .rar .tar .tar.gz .tgz .tar.bz2 .tbz2 .tar.xz .txz .tar.zst .gz .bz2 .xz .zst .Z'
+}
+
+# Print the Homebrew bsdtar path, falling back to PATH; return 1 if absent.
+archive_tool() {
+    local candidate prefix
+    local candidates=()
+    if command -v brew >/dev/null 2>&1; then
+        prefix=$(brew --prefix libarchive 2>/dev/null) || prefix=
+        [[ -z "$prefix" ]] || candidates+=("$prefix/bin/bsdtar")
+    fi
+    candidate=$(command -v bsdtar) || candidate=
+    candidates+=("$candidate")
+    for candidate in "${candidates[@]}"; do
+        [[ -x "$candidate" ]] || continue
+        printf '%s\n' "$candidate"
+        return
+    done
+    return 1
+}
+
+# Print the first available command from the supplied alternatives, or fail.
+require_tool() {
+    local candidate
+    for candidate in "$@"; do
+        command -v "$candidate" && return
+    done
+    die "required tool is missing: $*"
+}
+
+# Decompress ARCHIVE with TOOL into the current directory, retaining ARCHIVE.
+# Strip its final suffix; refuse existing outputs and discard failed staging.
+decompress_file() (
+    local archive=$1 tool=$2 output temporary
+    command -v "$tool" >/dev/null 2>&1 || die "required tool is missing: $tool"
+    output=./$(basename -- "${archive%.*}")
+    [[ "$output" != ./ && "$output" != ./. && "$output" != ./.. ]] || die 'invalid output filename'
+    [[ ! -e "$output" && ! -L "$output" ]] || die "output already exists: $output"
+    temporary=$(mktemp -d './.unpack.XXXXXXXX')
+    trap 'rm -rf -- "$temporary"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    "$tool" -dc -- "$archive" > "$temporary/output"
+    [[ ! -e "$output" && ! -L "$output" ]] || die "output already exists: $output"
+    ln -- "$temporary/output" "$output"
+)
+
+# Extract a tar ARCHIVE into the current directory using system tools.
+# Stream decompression so the original archive is retained without an extra tar.
+extract_tar() {
+    local archive=$1 tool
+    local decompressor=()
+    tool=$(require_tool tar)
+    case "$archive" in
+        *.tar) "$tool" -xf "$archive"; return ;;
+        *.tar.gz|*.tgz) decompressor=("$(require_tool gzip)" -dc) ;;
+        *.tar.bz2|*.tbz2) decompressor=("$(require_tool bzip2)" -dc) ;;
+        *.tar.xz|*.txz) decompressor=("$(require_tool xz)" -dc) ;;
+        *.tar.zst) decompressor=("$(require_tool zstd)" -dc) ;;
+    esac
+    "${decompressor[@]}" -- "$archive" | "$tool" -xf -
+}
+
+# Extract into the current directory, preferring libarchive over format fallbacks.
+# Existing-file handling follows the selected extraction tool's defaults.
+extract_container() {
+    local archive=$1 tool
+    if tool=$(archive_tool); then
+        "$tool" -xf "$archive"
+        return
+    fi
+    case "$archive" in
+        *.tar.gz|*.tgz|*.tar.bz2|*.tbz2|*.tar.xz|*.txz|*.tar.zst|*.tar)
+            extract_tar "$archive"
+            return
+            ;;
+    esac
+    tool=$(command -v 7zz || command -v 7z) || tool=
+    if [[ -n "$tool" ]]; then
+        "$tool" x "$archive"
+        return
+    fi
+    case "$archive" in
+        *.zstd.zip) die 'Zstandard ZIP extraction requires libarchive or 7-Zip with Zstandard support' ;;
+        *.zip) tool=$(require_tool unzip); "$tool" "$archive" ;;
+        *.rar) tool=$(require_tool unrar); "$tool" x "$archive" ;;
+        *.7z) die '7z extraction requires libarchive or 7-Zip (7zz / 7z)' ;;
+    esac
+}
+
+# Dispatch ARCHIVE by suffix to container extraction or single-file decompression.
+extract_archive() {
+    local archive=$1
+    case "$archive" in
+        *.tar.gz|*.tgz|*.tar.bz2|*.tbz2|*.tar.xz|*.txz|*.tar.zst|*.tar|*.zip|*.7z|*.rar)
+            extract_container "$archive"
+            ;;
+        *.gz|*.Z) decompress_file "$archive" gzip ;;
+        *.bz2) decompress_file "$archive" bzip2 ;;
+        *.xz) decompress_file "$archive" xz ;;
+        *.zst) decompress_file "$archive" zstd ;;
+        *) die 'unsupported archive extension; run unpack --help' ;;
+    esac
+}
+
+# Accept one existing archive, including leading-hyphen names after --.
+main() {
+    if [[ "$#" -eq 1 && ( "$1" == --help || "$1" == -h ) ]]; then
+        usage
+        return
+    fi
+    [[ "${1:-}" != -- ]] || shift
+    [[ "$#" -eq 1 ]] || { usage >&2; exit 1; }
+    [[ -f "$1" ]] || die "archive does not exist: $1"
+    case "$1" in
+        /*) extract_archive "$1" ;;
+        *) extract_archive "./$1" ;;
+    esac
+}
+
+main "$@"
