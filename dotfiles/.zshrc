@@ -1,66 +1,11 @@
-[[ -f /etc/environment ]] && source /etc/environment
+# /etc/environment belongs to the login environment, not shell evaluation.
 [[ -f "$HOME/.posixrc" ]] && source "$HOME/.posixrc"
 
-# Path to your oh-my-zsh installation.
 export ZSH="$HOME/.oh-my-zsh"
-
-# Set name of the theme to load --- if set to "random", it will
-# load a random theme each time oh-my-zsh is loaded, in which case,
-# to know which specific one was loaded, run: echo $RANDOM_THEME
-# See https://github.com/robbyrussell/oh-my-zsh/wiki/Themes
 ZSH_THEME="bira-ascii"
-
-# Set list of themes to pick from when loading at random
-# Setting this variable when ZSH_THEME=random will cause zsh to load
-# a theme from this variable instead of looking in ~/.oh-my-zsh/themes/
-# If set to an empty array, this variable will have no effect.
-# ZSH_THEME_RANDOM_CANDIDATES=( "robbyrussell" "agnoster" )
-
-# Uncomment the following line to use case-sensitive completion.
 CASE_SENSITIVE="true"
-
-# Uncomment the following line to use hyphen-insensitive completion.
-# Case-sensitive completion must be off. _ and - will be interchangeable.
-# HYPHEN_INSENSITIVE="true"
-
 DISABLE_AUTO_UPDATE="true"
-
-# Uncomment the following line to change how often to auto-update (in days).
-# export UPDATE_ZSH_DAYS=13
-
-# Uncomment the following line to disable colors in ls.
-# DISABLE_LS_COLORS="true"
-
-# Uncomment the following line to disable auto-setting terminal title.
-# DISABLE_AUTO_TITLE="true"
-
-# Uncomment the following line to enable command auto-correction.
-# ENABLE_CORRECTION="true"
-
-# Uncomment the following line to display red dots whilst waiting for completion.
-# COMPLETION_WAITING_DOTS="%F{red}…%f"
-
-# Uncomment the following line if you want to disable marking untracked files
-# under VCS as dirty. This makes repository status check for large repositories
-# much, much faster.
-# DISABLE_UNTRACKED_FILES_DIRTY="true"
-
-# Uncomment the following line if you want to change the command execution time
-# stamp shown in the history command output.
-# You can set one of the optional three formats:
-# "mm/dd/yyyy"|"dd.mm.yyyy"|"yyyy-mm-dd"
-# or set a custom format using the strftime function format specifications,
-# see 'man strftime' for details.
 HIST_STAMPS="yyyy/mm/dd"
-
-# Would you like to use another custom folder than $ZSH/custom?
-# ZSH_CUSTOM=/path/to/new-custom-folder
-
-# Which plugins would you like to load?
-# Standard plugins can be found in ~/.oh-my-zsh/plugins/*
-# Custom plugins may be added to ~/.oh-my-zsh/custom/plugins/
-# Example format: plugins=(rails git textmate ruby lighthouse)
-# Add wisely, as too many plugins slow down shell startup.
 plugins=(
     ssh
     uv
@@ -75,61 +20,44 @@ plugins=(
 
 [[ -f "$ZSH/oh-my-zsh.sh" ]] && source "$ZSH/oh-my-zsh.sh"
 
-# User configuration
-
+# Preserve system man directories when MANPATH is otherwise unset.
 export MANPATH="/usr/local/man:$MANPATH"
-
-# You may need to manually set your language environment
 export LANG=en_US.UTF-8
-export EDITOR='micro'
+# Minimal machines may not have the preferred editor installed.
+if (( $+commands[micro] )); then
+    export EDITOR=micro
+else
+    export EDITOR=vi
+fi
 
-# Compilation flags
-# export ARCHFLAGS="-arch x86_64"
+# Leave memory headroom for duplicate expiration before trimming saved history.
+HISTSIZE=200000
+SAVEHIST=100000
+# Also support shells without Oh My Zsh's history defaults.
+HISTFILE="${HISTFILE:-$HOME/.zsh_history}"
 
-# ssh
-# export SSH_KEY_PATH="~/.ssh/rsa_id"
-
-# Set personal aliases, overriding those provided by oh-my-zsh libs,
-# plugins, and themes. Aliases can be placed here, though oh-my-zsh
-# users are encouraged to define aliases within the ZSH_CUSTOM folder.
-# For a full list of active aliases, run `alias`.
-#
-# Example aliases
-# alias zshconfig="mate ~/.zshrc"
-# alias ohmyzsh="mate ~/.oh-my-zsh"
-
-## HISTORY SETTINGS
-HISTSIZE=10000000
-SAVEHIST=10000000
-
-## Regex search
 bindkey '^R' history-incremental-pattern-search-backward
+setopt BANG_HIST
+setopt EXTENDED_HISTORY
+# SHARE_HISTORY already appends; do not combine it with incremental modes.
+unsetopt INC_APPEND_HISTORY INC_APPEND_HISTORY_TIME
+setopt SHARE_HISTORY
+setopt HIST_EXPIRE_DUPS_FIRST
+setopt HIST_IGNORE_ALL_DUPS
+setopt HIST_FIND_NO_DUPS
+# Prefix commands with a space to omit them from persistent history.
+setopt HIST_IGNORE_SPACE
+setopt HIST_SAVE_NO_DUPS
+setopt HIST_REDUCE_BLANKS
+setopt HIST_VERIFY
+setopt HIST_BEEP
 
-setopt BANG_HIST                 # Treat the '!' character specially during expansion.
-setopt EXTENDED_HISTORY          # Write the history file in the ":start:elapsed;command" format.
-setopt INC_APPEND_HISTORY        # Write to the history file immediately, not when the shell exits.
-setopt SHARE_HISTORY             # Share history between all sessions.
-setopt HIST_EXPIRE_DUPS_FIRST    # Expire duplicate entries first when trimming history.
-setopt HIST_IGNORE_DUPS          # Don't record an entry that was just recorded again.
-setopt HIST_IGNORE_ALL_DUPS      # Delete old recorded entry if new entry is a duplicate.
-setopt HIST_FIND_NO_DUPS         # Do not display a line previously found.
-setopt HIST_IGNORE_SPACE         # Don't record an entry starting with a space.
-setopt HIST_SAVE_NO_DUPS         # Don't write duplicate entries in the history file.
-setopt HIST_REDUCE_BLANKS        # Remove superfluous blanks before recording entry.
-setopt HIST_VERIFY               # Don't execute immediately upon history expansion.
-setopt HIST_BEEP                 # Beep when accessing nonexistent history.
-
-autoload bashcompinit
-bashcompinit
-
-# rm aliases
+# Keep rm/rmdir semantics intact; trashing is an explicit command.
 if (( $+commands[trashy] )); then
-    # Safe replacements for dangerous commands
-    alias rm='trashy'
-    alias rmdir='trashy'
     alias trash='trashy'
 fi
 
+# Load optional integrations after defaults so their key bindings take priority.
 if [[ -d "$HOME/.zshrc.d" ]]; then
     for zsh_config in "$HOME"/.zshrc.d/*.zsh(N); do
         [[ -r "$zsh_config" ]] && source "$zsh_config"
@@ -137,5 +65,5 @@ if [[ -d "$HOME/.zshrc.d" ]]; then
     unset zsh_config
 fi
 
-# Remove duplicates in $PATH by changing path type from list to set
+# Preserve the first occurrence and its PATH precedence.
 typeset -aU path

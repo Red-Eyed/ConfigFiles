@@ -12,12 +12,26 @@ elif (( $+commands[sed] )); then
     export FZF_CTRL_T_OPTS="--preview 'sed -n \"1,200p\" {}'"
 fi
 
-for fzf_file in \
-    "$HOME/.fzf.zsh" \
-    /usr/share/doc/fzf/examples/key-bindings.zsh \
-    /usr/share/fzf/key-bindings.zsh \
-    /usr/share/doc/fzf/examples/completion.zsh \
-    /usr/share/fzf/completion.zsh
-do
-    [[ -r "$fzf_file" ]] && source "$fzf_file"
-done
+# Newer fzf bundles its integration independently of installation paths.
+# Scope temporary variables and load only one integration source.
+() {
+    local fzf_init fzf_dir fzf_file
+    if fzf_init=$(fzf --zsh 2>/dev/null); then
+        eval "$fzf_init"
+        return
+    fi
+
+    # Older installations use a generated loader or distribution scripts.
+    if [[ -r "$HOME/.fzf.zsh" ]]; then
+        source "$HOME/.fzf.zsh"
+        return
+    fi
+
+    for fzf_dir in /usr/share/doc/fzf/examples /usr/share/fzf; do
+        [[ -r "$fzf_dir/key-bindings.zsh" ]] || continue
+        for fzf_file in key-bindings.zsh completion.zsh; do
+            [[ -r "$fzf_dir/$fzf_file" ]] && source "$fzf_dir/$fzf_file"
+        done
+        return 0
+    done
+}
