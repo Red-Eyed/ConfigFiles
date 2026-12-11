@@ -1,5 +1,5 @@
 if status is-interactive
-    # Commands to run in interactive sessions can go here
+    __fish_import_shell_history
 end
 
 ## ls aliases
